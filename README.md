@@ -6,7 +6,7 @@ Write a personalized first-touch email for every recipient on your campaign list
 
 **Configure:** provide a `confirmedRecipientsRef` (the id of the saved, approved recipient list) and the `campaignId` the emails belong to. Every input carries a default; `agent_run_id` is injected by the Cinatra runtime.
 
-**Usage:** the agent reads the recipients from the saved list the reference names and the pinned context it is handed, drafts one personalized email per recipient, files each body as its own email body, with its contact and campaign, then pauses while Cinatra opens one review per body, in draft order. The run goes on once the review is done. With no approved recipient list or no campaign, the run stops before drafting and says so in a plain sentence.
+**Usage:** the agent reads the recipients from the saved list the reference names and the pinned context it is handed, drafts one personalized email per recipient, files each body as its own email body, then pauses while Cinatra opens one review per body, in draft order. The run goes on once the review is done. With no approved recipient list or no campaign, the run stops before drafting and says so in a plain sentence.
 
 **API contract:** inputs — `confirmedRecipientsRef`, `contextSlotBindings` (pinned context entries), `offeringCompanyWebsite`, `callToAction`, `senderName`, `campaignId`, `draftBundleRef`, `agent_run_id`. Outputs — `draftBundle`, `draftBundleTitle`, `userResponse` (your review answer), `draftBundleRef` (the saved draft bundle), `recipients` (name, email and company per draft), `approvedBodyArtifacts` (the reviewed email bodies, one `{artifactId, representationRevisionId}` per draft), `callToAction`.
 

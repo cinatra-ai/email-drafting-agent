@@ -2,7 +2,7 @@
 // cinatra-ai/cinatra#3089.
 //
 // The run files one @cinatra-ai/email:body artifact per saved draft through the
-// host's `artifact_materialize` LIST MODE (cinatra PR #4783): `content` is the
+// host's `artifact_materialize` LIST FORM (cinatra#5276): `content` is the
 // JSON array of the saved drafts, and the literal fields `memberContentField`
 // and `memberTitleField` name each member's body and subject. The host answers
 // `{ artifacts: [{artifactId, representationRevisionId}], reviewTargets }`; the
@@ -199,17 +199,14 @@ test("no Regenerate declaration is made over the list filing until the host can 
   assert.equal(pkg.cinatra.lifecycle?.regenerate, undefined);
 });
 
-// Each filed body carries its contact, its campaign and its run (cinatra-ai/cinatra#3089).
+// The filing call takes the host's list form and nothing else (cinatra-ai/cinatra#5276).
 //
-// The host's send reads a body's own data: the contact it is for (contactId), the campaign it was
-// reviewed in (campaignId) and the run that filed it (runId). The list filing stores typed data per
-// member from three literal inputs: `memberDataFields` (member fields stored under their own name,
-// each a non-blank string the member supplies), `memberData` (call-wide values the host stamps on
-// every member; a member that carries one is refused) and `memberRunIdField` (the field the host
-// fills with the calling run's id; a member that carries it is refused). The contact is written by
-// the read step, which has no model, from the approved recipient list; the campaign is the flow's
-// start input; the run id is the host's.
-test("the filing call declares the typed member data exactly", () => {
+// The list form files one body per member from `content`, titled by the member's own title field. It
+// carries no typed data of its own: nothing reads a contact, a campaign or a run on a filed body, and a
+// run id without a contact id would collapse one run's drafts into a single artifact through the body
+// type's identity key. A list call that names `memberDataFields`, `memberData` or `memberRunIdField` is
+// refused by the host, so this flow names none of them.
+test("the filing call declares exactly the list source and the two member fields", () => {
   assert.deepEqual(input, {
     extension: "@cinatra-ai/email-artifacts",
     objectTypeId: "@cinatra-ai/email:body",
@@ -217,22 +214,29 @@ test("the filing call declares the typed member data exactly", () => {
     content: "{# pyagentspec-input-hint (do not remove): {{ draftBundle }} #}{{ draftBundle.draftedEmails | tojson }}",
     memberContentField: "body",
     memberTitleField: "subject",
-    memberDataFields: ["contactId"],
-    memberData: { campaignId: "{{ campaignId }}" },
-    memberRunIdField: "runId",
     node_id: FILE_ID,
   });
 });
 
-test("the flow's campaign reaches the filing step", () => {
-  assert.ok(dataEdges.includes(`start.campaignId -> ${FILE_ID}.campaignId`));
-  assert.ok((fileNode.inputs ?? []).some((i) => i.title === "campaignId" && i.type === "string"));
+test("the filing call names none of the typed member data fields the host's list form refuses", () => {
+  for (const field of ["memberDataFields", "memberData", "memberRunIdField"]) {
+    assert.equal(Object.hasOwn(input, field), false, `the filing call still carries ${field}`);
+    assert.ok(!oasText.includes(`"${field}"`), `the flow still names ${field}`);
+  }
+});
+
+test("the filing step takes only the draft bundle and the run id: no campaign input, no edge into it", () => {
+  assert.deepEqual((fileNode.inputs ?? []).map((i) => i.title), ["draftBundle", "agent_run_id"]);
+  assert.deepEqual(
+    dataEdges.filter((e) => e.includes(`-> ${FILE_ID}.`)).sort(),
+    [`read_drafts.draftBundle -> ${FILE_ID}.draftBundle`, `start.agent_run_id -> ${FILE_ID}.agent_run_id`],
+  );
+  // The flow's own campaign input stays: the draft step and the campaign check read it.
   assert.ok(oas.inputs.some((i) => i.title === "campaignId"));
 });
 
-// A blank campaign is refused before anything is drafted: the host refuses a blank stamped value, and
-// the send refuses a body with no campaign, so a run without one could only draft and review emails
-// that nobody can send.
+// A blank campaign is refused before anything is drafted: the campaign id still names the campaign the
+// drafts are written for, so a run without one stops with its own sentence.
 test("a run without a campaign stops before drafting, with its own sentence", () => {
   const branchEdges = oas.control_flow_connections.map(
     (e) => `${e.from_node.$component_ref}${e.from_branch ? `[${e.from_branch}]` : ""} -> ${e.to_node.$component_ref}`,
@@ -290,9 +294,8 @@ test("every member reaching the filing carries its approved contact as a non-bla
   }
 });
 
-test("a member never carries a field the host stamps: campaignId, runId", async () => {
-  // A draft that names a campaign or a run cannot set them: the host refuses a member that carries a
-  // stamped field, so the read step hands on none.
+test("a member never carries a campaign or a run id, whatever its draft wrote", async () => {
+  // A draft that names a campaign or a run cannot set them: the read step hands on neither.
   const drafts = [
     { recipientId: "c-1", subject: "One", body: "Hi Ada", campaignId: "other-campaign", runId: "other-run" },
     { recipientId: "c-2", subject: "Two", body: "Hi Ben" },
@@ -300,15 +303,12 @@ test("a member never carries a field the host stamps: campaignId, runId", async 
   ];
   const { draftBundle } = await readWith(drafts, approvedRows);
   for (const member of draftBundle.draftedEmails) {
-    assert.equal(Object.hasOwn(member, input.memberRunIdField), false);
-    for (const name of Object.keys(input.memberData)) assert.equal(Object.hasOwn(member, name), false);
+    for (const name of ["campaignId", "runId"]) assert.equal(Object.hasOwn(member, name), false);
   }
 });
 
-// Every value the pack hands to the host's typed member data is checked against the host's bound before
-// anything is filed: non-blank after trim, at most 512 characters after trim (the host stores typed values
-// trimmed and measures them in that order), no line break. A value over the bound would make the host refuse
-// the whole filing, so no review would appear.
+// The contact id the read step writes on each draft is checked before anything is filed: non-blank after
+// trim, at most 512 characters after trim, no line break or invisible character.
 const idOf = (length) => "c".repeat(length);
 const refusedWith = (pattern, secret) => (error) => {
   assert.match(error.message, pattern);
