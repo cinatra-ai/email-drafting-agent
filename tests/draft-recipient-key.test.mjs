@@ -4,7 +4,7 @@
 // The recipients review admits a contact without an email address. The draft
 // step's prompt spells out the draft bundle the model saves; when a draft
 // carries only recipientEmail, a draft for such a contact names no recipient,
-// and the read step (saved_drafts) refuses the whole run before the review.
+// and the drafts read refuses the whole run before the review.
 // So the prompt has every draft carry recipientId (the confirmed recipient's
 // contactId) and recipientName beside recipientEmail.
 
