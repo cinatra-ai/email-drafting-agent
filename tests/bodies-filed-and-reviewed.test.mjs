@@ -27,7 +27,6 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const oasText = readFileSync(join(root, "cinatra", "oas.json"), "utf8");
 const oas = JSON.parse(oasText);
 const refs = oas.$referenced_components;
-const { extensionTool } = await import(new URL("../cinatra/tools/saved-drafts.mjs", import.meta.url));
 
 const FILE_ID = "file_drafts";
 const GATE_ID = "approval_gate";
@@ -48,7 +47,7 @@ test("the filing step is a list call of the host's artifact_materialize, listed 
   assert.ok(fileNode.url.includes("/api/agents/passthrough"));
   assert.equal(fileNode.data.tool, "artifact_materialize");
   assert.ok(oas.nodes.some((n) => n.$component_ref === FILE_ID), "the filing step is not listed");
-  assert.ok(controlEdges.includes(`read_drafts -> ${FILE_ID}`));
+  assert.ok(controlEdges.includes(`read_drafts_branch -> ${FILE_ID}`));
   assert.ok(controlEdges.includes(`${FILE_ID} -> ${GATE_ID}`));
   assert.equal(controlEdges.filter((e) => e.startsWith(`${FILE_ID} -> `)).length, 1);
 });
@@ -78,57 +77,6 @@ test("the list content is the saved drafts, from the read step's draftBundle.dra
   assert.ok(feeds("read_drafts.draftBundle", `${FILE_ID}.draftBundle`));
   assert.ok((fileNode.inputs ?? []).some((i) => i.title === "draftBundle" && i.type === "object"));
   assert.ok(!feeds("draft.draftBundleRef", `${FILE_ID}.draftBundle`));
-});
-
-/** Jinja's `tojson` (htmlsafe_json_dumps): JSON with <, >, & and ' as \u escapes. */
-const jinjaToJson = (value) =>
-  JSON.stringify(value).replace(/[<>&']/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
-
-/** The host shaper's list rule (artifact-materialize-shaper.ts, shapeListMembers), on the fields this call names. */
-function shapeMembers(content) {
-  const parsed = JSON.parse(content);
-  assert.ok(Array.isArray(parsed) && parsed.length > 0 && parsed.length <= 50);
-  const seen = new Set();
-  return parsed.map((member) => {
-    const body = member[input.memberContentField];
-    const title = member[input.memberTitleField];
-    assert.equal(typeof body, "string");
-    assert.ok(typeof title === "string" && title.trim().length > 0);
-    const bytes = Buffer.from(body, "utf8").toString("hex");
-    assert.ok(!seen.has(bytes), "two members with the same bytes");
-    seen.add(bytes);
-    return { title: title.trim(), content: body };
-  });
-}
-
-test("the filed bytes are exactly each saved draft's body, in draft order, titled by its subject", async () => {
-  const drafts = [
-    { recipientId: "c-1", recipientName: "Ada", recipientEmail: "ada@example.com", subject: "Hello <Ada> & 'co'", body: "Hi Ada,\n\nLine with \"quotes\", {{ braces }} and </script>.\n", status: "draft" },
-    { recipientId: "c-2", recipientName: "Ben", recipientEmail: "", subject: "Grüße", body: "Hallo Ben — \u{1F600}\r\nTabs\there", status: "draft" },
-  ];
-  const ports = {
-    objects: {
-      read: async ({ objectId }) =>
-        objectId === "l-1"
-          ? {
-              objectId: "l-1",
-              type: "@cinatra-ai/campaigns:recipients",
-              data: {
-                confirmedRecipients: [
-                  { contactId: "c-1", name: "Ada", email: "ada@example.com" },
-                  { contactId: "c-2", name: "Ben", email: "" },
-                ],
-              },
-            }
-          : { objectId: "b-1", type: "@cinatra-ai/campaigns:email-draft-bundle", data: { drafts } },
-    },
-  };
-  const answer = await extensionTool({ input: { draftBundleRef: "b-1", confirmedRecipientsRef: "l-1" }, ports });
-  const members = shapeMembers(jinjaToJson(answer.draftBundle.draftedEmails));
-  assert.deepEqual(members, drafts.map((d) => ({ title: d.subject, content: d.body })));
-  for (const [index, member] of members.entries()) {
-    assert.ok(Buffer.from(member.content, "utf8").equals(Buffer.from(drafts[index].body, "utf8")));
-  }
 });
 
 test("the review step is the host's review, fed by the filing step's review targets", () => {
@@ -175,10 +123,12 @@ test("the end hands the parent's publish card the recipients, the approved bodie
 // The recipients handed on are bound to the approved recipient list, never taken from the fields the draft step wrote:
 // the read step gets the run's approved list reference from the start, the one the draft step reads.
 test("the read step gets the run's approved recipient list from the start", () => {
-  const read = refs.read_drafts;
-  assert.equal(read.data.input.input.confirmedRecipientsRef, "{{ confirmedRecipientsRef }}");
-  assert.ok(read.inputs.some((i) => i.title === "confirmedRecipientsRef" && i.type === "string"));
-  assert.ok(feeds("start.confirmedRecipientsRef", "read_drafts.confirmedRecipientsRef"));
+  // The bundle check takes the reference from the start and answers it without its white space; the list read reads it.
+  assert.ok(feeds("start.confirmedRecipientsRef", "check_bundle_wrap.confirmedRecipientsRef"));
+  assert.ok(feeds("check_bundle.listRef", "read_list.listRef"));
+  assert.equal(refs.read_list.data.tool, "objects_read");
+  assert.equal(refs.read_list.data.input.objectId, "{{ listRef }}");
+  assert.ok(feeds("read_list.data", "read_drafts_wrap.listData"));
   assert.ok(feeds("start.confirmedRecipientsRef", "draft.confirmedRecipientsRef"));
 });
 
@@ -257,102 +207,6 @@ test("a run without a campaign stops before drafting, with its own sentence", ()
   // The recipient list keeps its own sentence and is asked first.
   assert.ok(branchEdges.includes("check_inputs[default] -> inputs_missing"));
   assert.ok(predicate.template.indexOf("missing") < predicate.template.indexOf("no_campaign"));
-});
-
-async function readWith(drafts, rows) {
-  const ports = {
-    objects: {
-      read: async ({ objectId }) =>
-        objectId === "l-1"
-          ? { objectId: "l-1", type: "@cinatra-ai/campaigns:recipients", data: { confirmedRecipients: rows } }
-          : { objectId: "b-1", type: "@cinatra-ai/campaigns:email-draft-bundle", data: { drafts } },
-    },
-  };
-  return extensionTool({ input: { draftBundleRef: "b-1", confirmedRecipientsRef: "l-1" }, ports });
-}
-
-const approvedRows = [
-  { contactId: "c-1", name: "Ada", email: "ada@example.com" },
-  { contactId: "c-2", name: "Ben", email: "" },
-  { contactId: "c-3", name: "Cy", email: "cy@example.com" },
-];
-
-test("every member reaching the filing carries its approved contact as a non-blank contactId", async () => {
-  const drafts = [
-    { recipientId: "c-1", subject: "One", body: "Hi Ada" },
-    // The model wrote its contact with spaces, and for another draft only as contactId.
-    { recipientId: " c-2 ", subject: "Two", body: "Hi Ben" },
-    { contactId: "c-3", subject: "Three", body: "Hi Cy" },
-  ];
-  const { draftBundle } = await readWith(drafts, approvedRows);
-  assert.deepEqual(
-    draftBundle.draftedEmails.map((m) => m.contactId),
-    ["c-1", "c-2", "c-3"],
-  );
-  for (const member of draftBundle.draftedEmails) {
-    assert.ok(member.contactId.trim().length > 0 && member.contactId.length <= 512);
-  }
-});
-
-test("a member never carries a campaign or a run id, whatever its draft wrote", async () => {
-  // A draft that names a campaign or a run cannot set them: the read step hands on neither.
-  const drafts = [
-    { recipientId: "c-1", subject: "One", body: "Hi Ada", campaignId: "other-campaign", runId: "other-run" },
-    { recipientId: "c-2", subject: "Two", body: "Hi Ben" },
-    { recipientId: "c-3", subject: "Three", body: "Hi Cy" },
-  ];
-  const { draftBundle } = await readWith(drafts, approvedRows);
-  for (const member of draftBundle.draftedEmails) {
-    for (const name of ["campaignId", "runId"]) assert.equal(Object.hasOwn(member, name), false);
-  }
-});
-
-// The contact id the read step writes on each draft is checked before anything is filed: non-blank after
-// trim, at most 512 characters after trim, no line break or invisible character.
-const idOf = (length) => "c".repeat(length);
-const refusedWith = (pattern, secret) => (error) => {
-  assert.match(error.message, pattern);
-  assert.ok(!error.message.includes(secret), "the refusal never names the value");
-  return true;
-};
-const oneApproved = (contactId) => [{ contactId, name: "Ada", email: "ada@example.com" }];
-const oneDraft = (recipientId) => [{ recipientId, subject: "One", body: "Hi Ada" }];
-
-test("a contact id of 512 characters is accepted and one of 513 is refused by position, never by value", async () => {
-  const ok = await readWith(oneDraft(idOf(512)), oneApproved(idOf(512)));
-  assert.equal(ok.draftBundle.draftedEmails[0].contactId, idOf(512));
-  const bad = [...oneApproved("c-1"), ...oneApproved(idOf(513))];
-  await assert.rejects(
-    readWith([...oneDraft("c-1"), { recipientId: idOf(513), subject: "Two", body: "Hi again" }], bad),
-    refusedWith(/^Approved recipient 2 of this run has a contact id that cannot be stored on its email body/, idOf(20)),
-  );
-});
-
-test("a contact id that is only U+FEFF is blank for the host's trim and names no contact", async () => {
-  await assert.rejects(
-    readWith(oneDraft("\ufeff"), oneApproved("\ufeff")),
-    (error) => /^Approved recipient 1 of this run names no contact/.test(error.message),
-  );
-});
-
-test("a padded contact id is trimmed, then measured", async () => {
-  const padded = `  ${idOf(512)}\t`;
-  const ok = await readWith(oneDraft(padded), oneApproved(padded));
-  assert.equal(ok.draftBundle.draftedEmails[0].contactId, idOf(512));
-  const tooLong = `  ${idOf(513)} `;
-  await assert.rejects(
-    readWith(oneDraft(tooLong), oneApproved(tooLong)),
-    refusedWith(/^Approved recipient 1 of this run has a contact id that cannot be stored/, idOf(20)),
-  );
-});
-
-test("a contact id with a line break or an invisible character is refused by position", async () => {
-  for (const contactId of ["c-1\nx", "c-1\rx", "c-1\r\nx", "c-1\u2028x", "c-1\u200bx", "c-1\ufeffx", "\u200b", "c-1\u0000"]) {
-    await assert.rejects(
-      readWith(oneDraft("c-1"), oneApproved(contactId)),
-      refusedWith(/^Approved recipient 1 of this run has a contact id that cannot be stored/, "c-1"),
-    );
-  }
 });
 
 // The campaign id is the id of the saved campaign (the start input is declared format uuid, and the outreach flow
@@ -504,13 +358,6 @@ test("the three outcomes run through the flow's edges: no recipient list, no usa
   for (const campaign of ["", "﻿", "​", `﻿${U}`, `${U}a`, U.slice(1), 12345]) {
     assert.deepEqual(route(U, campaign), { verdict: "no_campaign", to: "campaign_missing" }, JSON.stringify(campaign));
   }
-});
-
-test("a draft whose contactId and recipientId differ still ends the run", async () => {
-  await assert.rejects(
-    readWith([{ recipientId: "c-1", contactId: "c-2", subject: "One", body: "Hi" }], approvedRows),
-    /two different contacts/,
-  );
 });
 
 test("the version follows the pack's convention", () => {

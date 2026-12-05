@@ -200,16 +200,30 @@ test("B2: the gate is the host's review of the filed bodies, with no screen of t
 });
 
 test("B3: the gate holds the run between filing the bodies and everything after it", () => {
+  // The drafts read is a stretch of generic steps (cinatra-ai/cinatra#5107): from the draft step into its first step,
+  // and from the binding's branch, on ok only, to the filing.
+  const READ_FIRST = "read_drafts_refs_wrap";
+  const READ_BRANCH = "read_drafts_branch";
   assert.ok(
-    hasControlEdge(DRAFT_ID, READ_ID) && hasControlEdge(READ_ID, FILE_ID) && hasControlEdge(FILE_ID, GATE_ID),
-    `no control-flow road ${DRAFT_ID} → ${READ_ID} → ${FILE_ID} → ${GATE_ID} — the filed bodies no longer reach the hold`,
+    hasControlEdge(DRAFT_ID, READ_FIRST) && hasControlEdge(READ_ID, READ_BRANCH) && hasControlEdge(READ_BRANCH, FILE_ID) &&
+      hasControlEdge(FILE_ID, GATE_ID),
+    `no control-flow road ${DRAFT_ID} → ${READ_FIRST} … ${READ_ID} → ${READ_BRANCH} → ${FILE_ID} → ${GATE_ID} — the filed bodies no longer reach the hold`,
+  );
+  assert.ok(
+    controlEdges.some((e) => e.from_node?.$component_ref === READ_BRANCH && e.from_branch === "ok" && e.to_node?.$component_ref === FILE_ID),
+    "the filing is not reached on the binding's ok branch",
   );
   assert.ok(hasControlEdge(GATE_ID, AFTER_ID), `no control-flow edge ${GATE_ID} → ${AFTER_ID}`);
-  // The hold must not be short-circuited by an edge that skips it.
-  for (const from of [DRAFT_ID, READ_ID, FILE_ID]) {
+  // The hold must not be short-circuited by an edge that skips it: only a refused read's closing message, reached only
+  // when its run_refuse step did not fail the run, goes on to the end.
+  for (const from of [DRAFT_ID, READ_FIRST, READ_ID, READ_BRANCH, FILE_ID]) {
     for (const to of [AFTER_ID, "end"]) {
       assert.ok(!hasControlEdge(from, to), `a ${from} → ${to} edge bypasses the operator gate`);
     }
+  }
+  const intoEnd = controlEdges.filter((e) => e.to_node?.$component_ref === "end").map((e) => e.from_node?.$component_ref);
+  for (const from of intoEnd) {
+    assert.ok(["inputs_missing", "campaign_missing", AFTER_ID].includes(from) || /_refused$/.test(from), `${from} → end bypasses the gate`);
   }
 });
 
