@@ -361,5 +361,5 @@ test("the three outcomes run through the flow's edges: no recipient list, no usa
 });
 
 test("the version follows the pack's convention", () => {
-  assert.equal(pkg.version, "0.1.9");
+  assert.equal(pkg.version, "0.1.10");
 });

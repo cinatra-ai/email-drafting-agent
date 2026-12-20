@@ -1295,7 +1295,12 @@
         "cinatra": {
           "riskClass": "draft_create",
           "requiresApproval": true,
-          "publishes": false
+          "publishes": false,
+          "tools": [
+            "artifact_representation_get",
+            "objects_get",
+            "objects_save"
+          ]
         }
       },
       "inputs": [
