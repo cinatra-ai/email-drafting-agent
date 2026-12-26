@@ -94,7 +94,7 @@ test("the review step is the host's review, fed by the filing step's review targ
 
 test("the pack's own drafts review screen, its apply step and its combined document are gone", () => {
   assert.equal(pkg.cinatra.fieldRenderers, undefined);
-  assert.equal(oas.metadata.cinatra.hitlScreens, undefined);
+  assert.deepEqual(oas.metadata.cinatra.hitlScreens, ["@cinatra-ai/context-selection-agent:context-selector"]);
   assert.ok(!oasText.includes("email-drafts-review"));
   assert.ok(!oasText.includes("@cinatra-ai/email-drafting-agent:output"), "a step still names the removed renderer");
   assert.equal(refs.apply, undefined);
@@ -361,5 +361,5 @@ test("the three outcomes run through the flow's edges: no recipient list, no usa
 });
 
 test("the version follows the pack's convention", () => {
-  assert.equal(pkg.version, "0.1.11");
+  assert.equal(pkg.version, "0.1.12");
 });

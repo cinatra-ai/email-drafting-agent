@@ -57,8 +57,7 @@ const outsideComment = (message) => String(message ?? "").replace(/\{#[\s\S]*?#\
 test("(10) the drafting review is declared and exists", () => {
   const pauses = nodesOfType("InputMessageNode");
   assert.deepEqual(pauses.map((n) => n.id), ["approval_gate"]);
-  // The host draws the review (cinatra-ai/cinatra#3089): the flow names no screen of its own.
-  assert.equal(oas.metadata.cinatra.hitlScreens, undefined);
+  assert.deepEqual(oas.metadata.cinatra.hitlScreens, ["@cinatra-ai/context-selection-agent:context-selector"]);
   assert.equal(refs.approval_gate.metadata?.cinatra?.artifactReview?.targetsInput, "reviewTargets");
   assert.equal(refs.approval_gate.metadata?.cinatra?.requiresApproval, true, "the drafting review is not declared as a pause");
   assert.equal(pkg.cinatra.hasApprovalGates, true, "the manifest denies the pause its flow has");
