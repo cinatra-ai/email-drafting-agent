@@ -195,7 +195,7 @@ test("B2: the gate is the host's review of the filed bodies, with no screen of t
     assert.equal(Object.hasOwn(gateMeta, key), false, `the gate still names a screen of its own (${key})`);
   }
   assert.ok(!JSON.stringify(gate).includes('"x-renderer"'), "the gate's schema still selects a renderer");
-  assert.equal(oas.metadata?.cinatra?.hitlScreens, undefined, "the flow still declares a screen of its own");
+  assert.deepEqual(oas.metadata.cinatra.hitlScreens, ["@cinatra-ai/context-selection-agent:context-selector"]);
   assert.equal(pkg.cinatra?.fieldRenderers, undefined, "the manifest still declares a renderer of its own");
 });
 

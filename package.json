@@ -16,6 +16,16 @@
     "displayName": "Email Drafting Agent",
     "dependencies": [
       {
+        "packageName": "@cinatra-ai/context-selection-agent",
+        "edgeType": "runtime",
+        "versionConstraint": {
+          "kind": "semver-range",
+          "range": "^0.1.0"
+        },
+        "requirement": "required",
+        "kind": "agent"
+      },
+      {
         "packageName": "@cinatra-ai/email-artifacts",
         "edgeType": "runtime",
         "versionConstraint": {

@@ -100,3 +100,57 @@ test("6a — the drafts review is the pause this agent has", () => {
   assert.equal(cinatra.hasApprovalGates, true);
   assert.ok(approvalNodes(oas).length >= 1);
 });
+
+test("the flow declares only the offering context slot", () => {
+  assert.deepEqual(oas.metadata.cinatra.contextSlots, [{
+    slotId: "offeringContext",
+    acceptedArtifactExtensions: [
+      "@cinatra-ai/marketing-icp-artifact",
+      "@cinatra-ai/marketing-strategy-artifact",
+      "@cinatra-ai/product-portfolio-artifact",
+    ],
+    selectionMode: "interactive",
+    resolutionMode: "accumulate",
+    minItems: 0,
+    maxItems: 5,
+    readableOnly: true,
+  }]);
+});
+
+test("the flow does not take contextSlotBindings as an input", () => {
+  assert.ok(!oas.inputs.some((input) => input.title === "contextSlotBindings"));
+});
+
+test("the start node has no contextSlotBindings input", () => {
+  const start = startMeta();
+  assert.ok(!start.inputs.some((input) => input.title === "contextSlotBindings"));
+  assert.ok(!start.metadata.cinatra.hidden.includes("contextSlotBindings"));
+});
+
+test("no data edge feeds draft.contextSlotBindings", () => {
+  assert.ok(!oas.data_flow_connections.some((edge) =>
+    edge.destination_node.$component_ref === "draft" && edge.destination_input === "contextSlotBindings"
+  ));
+});
+
+test("guard: draft declares contextSlotBindings and uses it in the prompt", () => {
+  assert.ok(components.draft.inputs.some((input) => input.title === "contextSlotBindings"));
+  assert.match(components.draft.data.user, /\{\{\s*contextSlotBindings\s*\}\}/);
+});
+
+test("guard: the flow has no context resolution step of its own", () => {
+  for (const node of Object.values(components)) {
+    assert.doesNotMatch(node.metadata?.cinatra?.purpose ?? "", /context-resolution-for-/);
+  }
+});
+
+test("the context selection agent is a required runtime dependency", () => {
+  const packageName = "@cinatra-ai/context-selection-agent";
+  assert.deepEqual(cinatra.dependencies.find((d) => d.packageName === packageName), {
+    packageName,
+    edgeType: "runtime",
+    versionConstraint: { kind: "semver-range", range: "^0.1.0" },
+    requirement: "required",
+    kind: "agent",
+  });
+});
