@@ -213,6 +213,9 @@ const BUNDLE = "@cinatra-ai/campaigns:email-draft-bundle";
 
 const LIST = "@cinatra-ai/campaigns:recipients";
 
+/** The approved address of a contact whose draft writes none. */
+const addressOf = (draft) => `contact-${draft.recipientId.trim().replace(/\W/g, "-")}@example.com`;
+
 // The approved list a test names no list for: one row per draft that names a recipientId, with the draft's own
 // recipient fields, so that the draft is approved as saved. It is built only when the list is read.
 function listFromDrafts(saved) {
@@ -224,7 +227,7 @@ function listFromDrafts(saved) {
     .map((draft) => ({
       contactId: draft.recipientId.trim(),
       name: text(draft.recipientName) ?? "",
-      email: text(draft.recipientEmail) ?? "",
+      email: text(draft.recipientEmail) ?? addressOf(draft),
       accountName: text(draft.recipientCompany) ?? "",
     }));
   return { objectId: "list-1", type: LIST, data: { confirmedRecipients: rows } };
@@ -258,8 +261,9 @@ function assertRefusal(error) {
   return true;
 }
 
-// Each draft handed on carries its approved contact as contactId beside its recipientId (the filing stores it on the body).
-const withContact = (draft) => ({ ...draft, contactId: draft.recipientId.trim() });
+// Each draft handed on carries its approved contact as contactId beside its recipientId (the filing stores it on the
+// body), and the approved address.
+const withContact = (draft) => ({ recipientEmail: addressOf(draft), ...draft, contactId: draft.recipientId.trim() });
 
 const DRAFTS = [
   { recipientId: "c-1", recipientEmail: "ada@example.com", subject: "Idea one", body: "Hello Ada", status: "draft" },
@@ -287,19 +291,19 @@ test("D31 the recipients are the approved recipients, one per draft and in draft
   const drafts = [
     { recipientId: "c-3", recipientCompany: 7, recipientEmail: "cy@example.com", body: "Hello Cy", ...text },
     { recipientId: "c-1", recipientName: "Ada", recipientEmail: "ada@example.com", recipientCompany: "Acme", body: "Hello Ada", ...text },
-    { recipientId: "c-2", recipientName: "Ben", recipientEmail: "", body: "Hello Ben", ...text },
+    { recipientId: "c-2", recipientName: "Ben", recipientEmail: "ben@example.com", body: "Hello Ben", ...text },
   ];
   // The approved list is in another order than the drafts, and names more than the drafts do.
   const approved = listOf([
     { contactId: "c-1", name: "Ada", title: "CEO", email: "ada@example.com", accountId: "a-1", accountName: "Acme Corp" },
-    { contactId: "c-2", name: "Ben", email: "", accountName: "" },
+    { contactId: "c-2", name: "Ben", email: "ben@example.com", accountName: "" },
     { contactId: "c-3", name: "Cy", email: "cy@example.com", accountName: "Cyco" },
   ]);
   const answer = await readOf({ drafts }, approved);
   assert.deepEqual(answer.recipients, [
     { name: "Cy", email: "cy@example.com", company: "Cyco" },
     { name: "Ada", email: "ada@example.com", company: "Acme Corp" },
-    { name: "Ben", email: "", company: "" },
+    { name: "Ben", email: "ben@example.com", company: "" },
   ]);
   // The drafts handed on carry the approved recipient fields too.
   assert.deepEqual(
@@ -307,7 +311,7 @@ test("D31 the recipients are the approved recipients, one per draft and in draft
     [
       { recipientId: "c-3", recipientName: "Cy", recipientEmail: "cy@example.com", recipientCompany: "Cyco" },
       { recipientId: "c-1", recipientName: "Ada", recipientEmail: "ada@example.com", recipientCompany: "Acme Corp" },
-      { recipientId: "c-2", recipientName: "Ben", recipientEmail: "", recipientCompany: undefined },
+      { recipientId: "c-2", recipientName: "Ben", recipientEmail: "ben@example.com", recipientCompany: undefined },
     ],
   );
   assert.equal(Object.hasOwn(answer.draftBundle.draftedEmails[2], "recipientCompany"), false);
@@ -434,7 +438,7 @@ test("D11 saved data that is null or a date is no draft bundle", async () => {
 test("D12 a draft that names its recipient only by its own id is for no approved recipient and is refused", async () => {
   const row = { id: "d-9", subject: "Idea five", body: "Hello" };
   await assert.rejects(
-    readOf({ drafts: [row] }, listOf([{ contactId: "d-9", name: "Dee", email: "" }])),
+    readOf({ drafts: [row] }, listOf([{ contactId: "d-9", name: "Dee", email: "dee@example.com" }])),
     refused(/^Draft 1 of this run names no recipient/),
   );
 });
@@ -555,7 +559,7 @@ test("D25 a draft whose id is present but empty or not text is refused with its 
   }
   // A null id is no id on either side: the draft is handed on under its recipientId, without the id.
   const answer = await readOf({ drafts: [{ id: null, recipientId: "r-1", ...text }] });
-  assert.deepEqual(answer.draftBundle.draftedEmails, [{ recipientId: "r-1", contactId: "r-1", ...text }]);
+  assert.deepEqual(answer.draftBundle.draftedEmails, [withContact({ recipientId: "r-1", ...text })]);
 });
 
 // The filing step files at most 50 bodies in one call (MAX_MATERIALIZE_LIST_MEMBERS of the platform's
@@ -568,7 +572,7 @@ test("D26 a bundle of more drafts than the filing takes (50) is refused with the
   // Exactly 50 drafts pass, each as saved.
   const answer = await readOf({ drafts: many(50) });
   assert.equal(answer.draftBundle.draftedEmails.length, 50);
-  assert.deepEqual(answer.draftBundle.draftedEmails[49], { id: "d-50", recipientId: "c-50", contactId: "c-50", subject: "Idea 50", body: "Hello 50" });
+  assert.deepEqual(answer.draftBundle.draftedEmails[49], withContact({ id: "d-50", recipientId: "c-50", subject: "Idea 50", body: "Hello 50" }));
 });
 
 // The filing titles each body by its draft's subject, and the platform refuses a blank title (the check is a trim).
@@ -686,8 +690,8 @@ test("B3 two drafts for one approved recipient are refused, naming the recipient
   // The two drafts have their own ids, so the review could show both; both are for contact c-1.
   const drafts = [BOUND[0], { ...BOUND[1], recipientId: " c-1", recipientName: "Ada Lopez", recipientEmail: "ada2@example.com" }];
   await assert.rejects(readOf({ drafts }, APPROVED), refused(/^Drafts 1 and 2 of this run are both for Ada Lopez/));
-  const sameEmail = [{ ...BOUND[0], recipientEmail: "" }, { ...BOUND[1], recipientId: "c-1", recipientName: "Ada Lopez", recipientEmail: "" }];
-  await assert.rejects(readOf({ drafts: sameEmail }, listOf([{ contactId: "c-1", name: "Ada Lopez", email: "" }, { contactId: "c-2", name: "Ben Ito", email: "" }])), refused(/^Drafts 1 and 2 of this run are both for Ada Lopez/));
+  const sameEmail = [BOUND[0], { ...BOUND[1], recipientId: "c-1", recipientName: "Ada Lopez", recipientEmail: "ada@example.com" }];
+  await assert.rejects(readOf({ drafts: sameEmail }, APPROVED), refused(/^Drafts 1 and 2 of this run are both for Ada Lopez/));
 });
 
 test("B4 an approved recipient without a draft is refused, naming the recipient", async () => {
@@ -695,6 +699,31 @@ test("B4 an approved recipient without a draft is refused, naming the recipient"
   // A contact the list names twice is one approved recipient: one draft for it is enough.
   const twice = listOf([...APPROVED.data.confirmedRecipients, { contactId: "c-1", name: "Ada Lopez", email: "ada@example.com" }]);
   assert.equal((await readOf({ drafts: BOUND }, twice)).recipients.length, 2);
+});
+
+test("B4b an approved recipient without an email address needs no draft, and a draft for one is refused", async () => {
+  const [ada, ben] = APPROVED.data.confirmedRecipients;
+  for (const email of ["", "  ", null, undefined]) {
+    const approved = listOf([{ ...ada, email }, ben]);
+    const answer = await readOf({ drafts: [BOUND[1]] }, approved);
+    assert.deepEqual(answer.recipients, [{ name: "Ben Ito", email: "ben@example.com", company: "Bento" }]);
+    await assert.rejects(
+      readOf({ drafts: [{ ...BOUND[0], recipientEmail: "" }, BOUND[1]] }, approved),
+      refused(/^Draft 1 of this run is for Ada Lopez, who has no email address: write no draft for a recipient without one\.$/),
+    );
+  }
+});
+
+test("B4c a row after one without an email address keeps its own position in the refusal", async () => {
+  const [ada, ben] = APPROVED.data.confirmedRecipients;
+  const silent = { ...ada, email: "" };
+  for (const [row, pattern] of [
+    ["c-9", /^Approved recipient 3 of this run names no contact/],
+    [{ name: "Cy", email: "cy@example.com" }, /^Approved recipient 3 of this run names no contact/],
+    [{ contactId: "c".repeat(513), email: "cy@example.com" }, /^Approved recipient 3 of this run has a contact id/],
+  ]) {
+    await assert.rejects(readOf({ drafts: [BOUND[1]] }, listOf([silent, ben, row])), refused(pattern));
+  }
 });
 
 test("B5 a draft whose recipient name is not the approved recipient's is refused, naming the recipient and the field", async () => {
@@ -748,7 +777,7 @@ test("B7 a run without an approved recipient list, or with a list that is not on
     await assert.rejects(readOf({ drafts: BOUND }, approved), refused(/^The approved recipient list of this run is not a recipient list/));
   }
   // A row that is not a recipient, or names no contact, cannot be bound to a draft.
-  for (const row of ["c-2", null, { name: "Ben Ito", email: "ben@example.com" }, { contactId: " ", name: "Ben Ito" }]) {
+  for (const row of ["c-2", null, { name: "Ben Ito", email: "ben@example.com" }, { contactId: " ", name: "Ben Ito", email: "ben@example.com" }]) {
     await assert.rejects(
       readOf({ drafts: BOUND }, listOf([APPROVED.data.confirmedRecipients[0], row])),
       refused(/^Approved recipient 2 of this run /),
@@ -976,30 +1005,6 @@ test("D16 no step of the read names a run, a campaign or an external key in what
   }
 });
 
-// A confirmed recipient without an email address - cinatra-ai/email-drafting-agent#56. The draft step saves each draft
-// under its recipientId (the contact id), beside an email that is empty for such a contact. The write-back reads an
-// empty email as no email, so drafts with an empty email are not two drafts with one recipient email.
-test("D30 drafts for contacts without an email address are handed on under their recipientId", async () => {
-  const text = { subject: "Idea twelve", body: "Hello", status: "draft" };
-  const drafts = [
-    { recipientId: "c-1", recipientName: "Ada", recipientEmail: "ada@example.com", ...text },
-    { recipientId: "c-2", recipientName: "Ben", recipientEmail: "", ...text, body: "Hello Ben" },
-    { recipientId: "c-3", recipientName: "Cy", recipientEmail: "", ...text, body: "Hello Cy" },
-  ];
-  const answer = await readOf({ drafts });
-  assert.deepEqual(answer.draftBundle.draftedEmails, drafts.map(withContact));
-  // Without the recipientId, a draft with an empty email still names no recipient.
-  await assert.rejects(
-    readOf({ drafts: [drafts[0], { recipientName: "Ben", recipientEmail: "", ...text, body: "Hello Ben" }] }),
-    refused(/^Draft 2 of this run names no recipient/),
-  );
-  // Two drafts under one recipientId are still refused, with or without an email.
-  await assert.rejects(
-    readOf({ drafts: [drafts[1], { ...drafts[2], recipientId: "c-2" }] }),
-    refused(/^Drafts 1 and 2 of this run /),
-  );
-});
-
 // The road of the read (cinatra-ai/cinatra#5107): three checks, each followed by a branch whose ok road goes on and whose
 // every other road fails the run through run_refuse with that check's sentence, a closing message behind it.
 test("R1 every check's branch goes on only on ok, and otherwise fails the run with that check's sentence", () => {
@@ -1051,15 +1056,15 @@ const oneDraftOf = (recipientId) => [{ recipientId, subject: "S", body: "B" }];
 
 test("R4 a contact id is measured in UTF-16 code units, as the host measures it, and a control or format character is refused", async () => {
   const face = "\u{1F600}";
-  const ok = await readOf({ drafts: oneDraftOf(face.repeat(256)) }, listOf([{ contactId: face.repeat(256), name: "Ada", email: "" }]));
+  const ok = await readOf({ drafts: oneDraftOf(face.repeat(256)) }, listOf([{ contactId: face.repeat(256), name: "Ada", email: "ada@example.com" }]));
   assert.equal(ok.draftBundle.draftedEmails[0].contactId, face.repeat(256));
   await assert.rejects(
-    readOf({ drafts: oneDraftOf(face.repeat(257)) }, listOf([{ contactId: face.repeat(257), name: "Ada", email: "" }])),
+    readOf({ drafts: oneDraftOf(face.repeat(257)) }, listOf([{ contactId: face.repeat(257), name: "Ada", email: "ada@example.com" }])),
     refused(/^Approved recipient 1 of this run has a contact id that cannot be stored on its email body/),
   );
   for (const contactId of ["c-1\u0085", "c-1­x", "c-1 x"]) {
     await assert.rejects(
-      readOf({ drafts: oneDraftOf("c-1") }, listOf([{ contactId, name: "Ada", email: "" }])),
+      readOf({ drafts: oneDraftOf("c-1") }, listOf([{ contactId, name: "Ada", email: "ada@example.com" }])),
       refused(/^Approved recipient 1 of this run has a contact id/),
     );
   }
@@ -1068,16 +1073,16 @@ test("R4 a contact id is measured in UTF-16 code units, as the host measures it,
 test("R5 a recipient's label is its approved name in one line, cut after 57 UTF-16 code units when longer than 60", async () => {
   const long = "Ada " + "x".repeat(70);
   await assert.rejects(
-    readOf({ drafts: oneDraftOf("c-2") }, listOf([{ contactId: "c-1", name: long, email: "" }, { contactId: "c-2", name: "Ben", email: "" }])),
+    readOf({ drafts: oneDraftOf("c-2") }, listOf([{ contactId: "c-1", name: long, email: "ada@example.com" }, { contactId: "c-2", name: "Ben", email: "ben@example.com" }])),
     (e) => {
       assertRefusal(e);
-      assert.equal(e.message, `The approved recipient ${long.slice(0, 57)}... has no draft in this run: write one draft per approved recipient.`);
+      assert.equal(e.message, `The approved recipient ${long.slice(0, 57)}... has no draft in this run: write one draft per approved recipient with an email address.`);
       return true;
     },
   );
   const exact = "y".repeat(60);
   await assert.rejects(
-    readOf({ drafts: oneDraftOf("c-2") }, listOf([{ contactId: "c-1", name: exact, email: "" }, { contactId: "c-2", name: "Ben", email: "" }])),
+    readOf({ drafts: oneDraftOf("c-2") }, listOf([{ contactId: "c-1", name: exact, email: "ada@example.com" }, { contactId: "c-2", name: "Ben", email: "ben@example.com" }])),
     refused(new RegExp(`^The approved recipient ${exact} has no draft`)),
   );
 });
@@ -1117,7 +1122,7 @@ function shapeMembers(content) {
 test("the filed bytes are exactly each saved draft's body, in draft order, titled by its subject", async () => {
   const drafts = [
     { recipientId: "c-1", recipientName: "Ada", recipientEmail: "ada@example.com", subject: "Hello <Ada> & 'co'", body: "Hi Ada,\n\nLine with \"quotes\", {{ braces }} and </script>.\n", status: "draft" },
-    { recipientId: "c-2", recipientName: "Ben", recipientEmail: "", subject: "Grüße", body: "Hallo Ben — \u{1F600}\r\nTabs\there", status: "draft" },
+    { recipientId: "c-2", recipientName: "Ben", recipientEmail: "ben@example.com", subject: "Grüße", body: "Hallo Ben — \u{1F600}\r\nTabs\there", status: "draft" },
   ];
   const ports = {
     objects: {
@@ -1129,7 +1134,7 @@ test("the filed bytes are exactly each saved draft's body, in draft order, title
               data: {
                 confirmedRecipients: [
                   { contactId: "c-1", name: "Ada", email: "ada@example.com" },
-                  { contactId: "c-2", name: "Ben", email: "" },
+                  { contactId: "c-2", name: "Ben", email: "ben@example.com" },
                 ],
               },
             }
@@ -1158,7 +1163,7 @@ async function readWith(drafts, rows) {
 
 const approvedRows = [
   { contactId: "c-1", name: "Ada", email: "ada@example.com" },
-  { contactId: "c-2", name: "Ben", email: "" },
+  { contactId: "c-2", name: "Ben", email: "ben@example.com" },
   { contactId: "c-3", name: "Cy", email: "cy@example.com" },
 ];
 

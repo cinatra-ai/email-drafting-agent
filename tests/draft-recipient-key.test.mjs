@@ -1,12 +1,10 @@
 // Every saved draft names its recipient by a key that does not depend on the
 // email - cinatra-ai/email-drafting-agent#56.
 //
-// The recipients review admits a contact without an email address. The draft
-// step's prompt spells out the draft bundle the model saves; when a draft
-// carries only recipientEmail, a draft for such a contact names no recipient,
-// and the drafts read refuses the whole run before the review.
-// So the prompt has every draft carry recipientId (the confirmed recipient's
-// contactId) and recipientName beside recipientEmail.
+// The draft step's prompt spells out the draft bundle the model saves. It has
+// every draft carry recipientId (the confirmed recipient's contactId) and
+// recipientName beside recipientEmail. A recipient without an email address
+// gets no draft (cinatra-ai/cinatra#7973).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -36,11 +34,8 @@ test("each draft the prompt saves carries recipientId and recipientName beside r
   }
 });
 
-test("the prompt takes recipientId from the confirmed recipient's contactId and keeps a draft for a contact without an email", () => {
+test("the prompt takes recipientId from the confirmed recipient's contactId and asks for no draft for a contact without an email", () => {
   assert.match(system, /recipientId[^.\n]*contactId/, "the prompt does not say recipientId is the recipient's contactId");
-  assert.match(
-    system,
-    /without an email[^\n]*recipientEmail[^\n]*""/,
-    "the prompt does not say a recipient without an email gets a draft with an empty recipientEmail",
-  );
+  assert.match(system, /Write no draft for a recipient without an email address\./);
+  assert.doesNotMatch(system, /still gets its draft/);
 });
