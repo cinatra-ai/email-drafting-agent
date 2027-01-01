@@ -5,7 +5,7 @@
   "files": [
     "cinatra"
   ],
-  "description": "Generates personalized initial emails for every recipient.",
+  "description": "Generates a personalized initial email for every recipient with an email address.",
   "type": "module",
   "scripts": {
     "test": "node --test tests/*.test.mjs"

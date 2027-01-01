@@ -438,7 +438,7 @@ test("D11 saved data that is null or a date is no draft bundle", async () => {
 test("D12 a draft that names its recipient only by its own id is for no approved recipient and is refused", async () => {
   const row = { id: "d-9", subject: "Idea five", body: "Hello" };
   await assert.rejects(
-    readOf({ drafts: [row] }, listOf([{ contactId: "d-9", name: "Dee", email: "" }])),
+    readOf({ drafts: [row] }, listOf([{ contactId: "d-9", name: "Dee", email: "dee@example.com" }])),
     refused(/^Draft 1 of this run names no recipient/),
   );
 });
@@ -709,8 +709,20 @@ test("B4b an approved recipient without an email address needs no draft, and a d
     assert.deepEqual(answer.recipients, [{ name: "Ben Ito", email: "ben@example.com", company: "Bento" }]);
     await assert.rejects(
       readOf({ drafts: [{ ...BOUND[0], recipientEmail: "" }, BOUND[1]] }, approved),
-      refused(/^Draft 1 of this run is for a contact that is not on the approved recipient list\./),
+      refused(/^Draft 1 of this run is for Ada Lopez, who has no email address: write no draft for a recipient without one\.$/),
     );
+  }
+});
+
+test("B4c a row after one without an email address keeps its own position in the refusal", async () => {
+  const [ada, ben] = APPROVED.data.confirmedRecipients;
+  const silent = { ...ada, email: "" };
+  for (const [row, pattern] of [
+    ["c-9", /^Approved recipient 3 of this run names no contact/],
+    [{ name: "Cy", email: "cy@example.com" }, /^Approved recipient 3 of this run names no contact/],
+    [{ contactId: "c".repeat(513), email: "cy@example.com" }, /^Approved recipient 3 of this run has a contact id/],
+  ]) {
+    await assert.rejects(readOf({ drafts: [BOUND[1]] }, listOf([silent, ben, row])), refused(pattern));
   }
 });
 
@@ -993,9 +1005,6 @@ test("D16 no step of the read names a run, a campaign or an external key in what
   }
 });
 
-// A confirmed recipient without an email address - cinatra-ai/email-drafting-agent#56. The draft step saves each draft
-// under its recipientId (the contact id), beside an email that is empty for such a contact. The write-back reads an
-// empty email as no email, so drafts with an empty email are not two drafts with one recipient email.
 // The road of the read (cinatra-ai/cinatra#5107): three checks, each followed by a branch whose ok road goes on and whose
 // every other road fails the run through run_refuse with that check's sentence, a closing message behind it.
 test("R1 every check's branch goes on only on ok, and otherwise fails the run with that check's sentence", () => {
@@ -1067,7 +1076,7 @@ test("R5 a recipient's label is its approved name in one line, cut after 57 UTF-
     readOf({ drafts: oneDraftOf("c-2") }, listOf([{ contactId: "c-1", name: long, email: "ada@example.com" }, { contactId: "c-2", name: "Ben", email: "ben@example.com" }])),
     (e) => {
       assertRefusal(e);
-      assert.equal(e.message, `The approved recipient ${long.slice(0, 57)}... has no draft in this run: write one draft per approved recipient.`);
+      assert.equal(e.message, `The approved recipient ${long.slice(0, 57)}... has no draft in this run: write one draft per approved recipient with an email address.`);
       return true;
     },
   );
